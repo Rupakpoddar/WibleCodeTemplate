@@ -11,24 +11,24 @@
 */
 
 #include <Arduino.h>
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
+#include <BLE.h>
 
-#ifdef _BLE_DEVICE_H_
-  #error "Conflicting BLE library detected (possibly ArduinoBLE). Please remove it to proceed."
+#if ESP_ARDUINO_VERSION_MAJOR < 4
+  #error "This sketch requires the ESP32 board package 4.0.0 or newer."
+#endif
+
+#if !BLE_ENABLED
+  #error "BLE is not available for the selected board. Select a board with BLE support."
 #endif
 
 // UUIDs for the BLE service and characteristics
-#define UART_SERVICE_UUID      "00000001-0000-FEED-0000-000000000000"
-#define RX_CHARACTERISTIC_UUID "00000002-0000-FEED-0000-000000000000"
-#define TX_CHARACTERISTIC_UUID "00000003-0000-FEED-0000-000000000000"
+static const BLEUUID UART_SERVICE_UUID("00000001-0000-FEED-0000-000000000000");
+static const BLEUUID RX_CHARACTERISTIC_UUID("00000002-0000-FEED-0000-000000000000");
+static const BLEUUID TX_CHARACTERISTIC_UUID("00000003-0000-FEED-0000-000000000000");
 
-// BLE server/characteristic pointers and connection state
-BLEServer *pServer = NULL;
-BLECharacteristic *pRxCharacteristic = NULL;
-BLECharacteristic *pTxCharacteristic = NULL;
-bool deviceConnected = false;
+// BLE characteristic handle and connection state
+BLECharacteristic txCharacteristic;
+volatile bool deviceConnected = false;
 
 // Initialize counter
 int counter = 0;
@@ -37,29 +37,33 @@ int counter = 0;
 unsigned long previousMillis = 0; // Stores the last time the event occurred
 const long interval = 1000; // Interval for the delay in milliseconds
 
-class MyServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
-    deviceConnected = true;
-    Serial.println("Device connected.");
-  }
+void onDeviceConnect(BLEServer &server, const BLEConnInfo &conn) {
+  deviceConnected = true;
+  Serial.println("Device connected.");
+}
 
-  void onDisconnect(BLEServer* pServer) {
-    deviceConnected = false;
-    // Restart advertising after disconnecting
-    pServer->getAdvertising()->start();
-    Serial.println("Device disconnected. Re-advertising...");
-  }
-};
+void onDeviceDisconnect(BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
+  deviceConnected = false;
+  // Restart advertising after disconnecting
+  BLE.startAdvertising();
+  Serial.println("Device disconnected. Re-advertising...");
+}
 
-class MyCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *pCharacteristic) {
-    String rxValue = pCharacteristic->getValue();
-    if (rxValue.length() > 0) {
-      Serial.print("Received: ");
-      Serial.println(rxValue);
-    }
+void onRxWrite(BLECharacteristic &chr, const BLEConnInfo &conn) {
+  String rxValue = chr.getStringValue();
+  if (rxValue.length() > 0) {
+    Serial.print("Received: ");
+    Serial.println(rxValue);
   }
-};
+}
+
+// Halts the sketch if a BLE setup step fails
+void haltOnError(const char *step) {
+  Serial.printf("ERROR: %s failed.\n", step);
+  while (true) {
+    delay(1000);
+  }
+}
 
 void setup() {
   Serial.begin(115200);
@@ -67,39 +71,50 @@ void setup() {
   Serial.println("\n\nWible ESP32 Serial Monitor\n");
 
   // Initialize BLE
-  BLEDevice::init("Wible");
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new MyServerCallbacks());
+  if (!BLE.begin("Wible")) haltOnError("BLE init");
+
+  // Raise the maximum MTU the ESP32 will accept (default is 256 in core 4.x).
+  // The actual MTU is still negotiated with the phone on each connection.
+  BLE.setMTU(517);
+
+  BLEServer server = BLE.createServer();
+  if (!server) haltOnError("Server creation");
+  server.onConnect(onDeviceConnect);
+  server.onDisconnect(onDeviceDisconnect);
 
   // Create the BLE Service
-  BLEService *pService = pServer->createService(UART_SERVICE_UUID);
+  BLEService service = server.createService(UART_SERVICE_UUID);
+  if (!service) haltOnError("Service creation");
 
   // Create the RX Characteristic (write no response)
-  pRxCharacteristic = pService->createCharacteristic(
+  BLECharacteristic rxCharacteristic = service.createCharacteristic(
     RX_CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_WRITE_NR
+    BLEProperty::WriteNR,
+    BLEPermission::WriteOpen
   );
-  pRxCharacteristic->setCallbacks(new MyCallbacks());
+  if (!rxCharacteristic) haltOnError("RX characteristic creation");
+  rxCharacteristic.onWrite(onRxWrite);
 
   // Create the TX Characteristic (read, notify)
-  pTxCharacteristic = pService->createCharacteristic(
+  txCharacteristic = service.createCharacteristic(
     TX_CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ |
-    BLECharacteristic::PROPERTY_NOTIFY
+    BLEProperty::Read | BLEProperty::Notify,
+    BLEPermission::ReadOpen
   );
+  if (!txCharacteristic) haltOnError("TX characteristic creation");
 
-  // Start the service
-  pService->start();
+  // Start the server
+  if (!server.start()) haltOnError("Server start");
 
   // Start advertising
-  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(UART_SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  pAdvertising->setMinPreferred(0x06);
-  pAdvertising->setMaxPreferred(0x12);
-  pAdvertising->setName("Wible");
-  BLEDevice::startAdvertising();
-  
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(UART_SERVICE_UUID);
+  advertising.setScanResponse(true);
+  advertising.setMinPreferred(0x06);
+  advertising.setMaxPreferred(0x12);
+  advertising.setName("Wible");
+  if (!advertising.start()) haltOnError("Advertising start");
+
   Serial.println("Device initialized. Advertising...");
 }
 
@@ -116,9 +131,9 @@ void loop() {
       String counterString = "Counter value: " + String(counter) + "\n";
 
       // Write the counter value to remote device
-      pTxCharacteristic->setValue(counterString.c_str());
-      pTxCharacteristic->notify();
-      
+      txCharacteristic.setValue(counterString);
+      txCharacteristic.notify();
+
       // Increment the counter
       counter++;
     }
