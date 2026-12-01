@@ -93,7 +93,7 @@ Motor motors[4] = {
 void setMotor(uint8_t index, uint8_t speedA, uint8_t speedB);
 void stopMotors();
 
-// BLE characteristic handle (use txCharacteristic.setValue() and .notify() to send data to the app)
+// BLE characteristic handle
 BLECharacteristic txCharacteristic;
 
 // Global variables

@@ -45,7 +45,7 @@ static const BLEUUID TX_CHARACTERISTIC_UUID("00000003-0000-FEED-0000-00000000000
 static const BLEUUID UPDATE_SERVICE_UUID("00000001-0000-C0DE-0000-000000000000");
 static const BLEUUID UPDATE_CHARACTERISTIC_UUID("00000002-0000-C0DE-0000-000000000000");
 
-// BLE characteristic handles and connection state
+// BLE characteristic handle and connection state
 BLECharacteristic txCharacteristic;
 volatile bool deviceConnected = false;
 

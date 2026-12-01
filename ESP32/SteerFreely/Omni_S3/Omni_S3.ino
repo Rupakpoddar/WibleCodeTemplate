@@ -62,7 +62,7 @@ static const BLEUUID TX_CHARACTERISTIC_UUID("00000003-0000-FEED-0000-00000000000
 // Forward declaration
 void stopMotors();
 
-// BLE characteristic handle (use txCharacteristic.setValue() and .notify() to send data to the app)
+// BLE characteristic handle
 BLECharacteristic txCharacteristic;
 
 // Global variables
